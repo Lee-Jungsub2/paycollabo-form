@@ -7,7 +7,7 @@
 
 1) audio/render_audio.py : 미디 + 원샷 → audio.wav, timeline.json
 2) Remotion             : timeline.json → 소리 없는 영상
-3) ffmpeg               : 영상 + audio.wav → output/<장르>.mp4
+3) ffmpeg               : 영상 + audio.wav → output/<장르>.mp4 (1080x1920, 30fps, 영상 12Mbps, AAC 320kbps)
 """
 import json
 import os
@@ -81,16 +81,24 @@ def main():
     run([sys.executable, ROOT / "audio" / "render_audio.py", gdir, render_dir])
 
     print("\n[2/3] 화면 만드는 중… (1~3분)")
+    # 최종본 규격: 720x1280 설계를 1.5배로 렌더 → 1080x1920, 업로드용 고화질
     cmd = ["npx", "remotion", "render", "DrumShort", silent,
-           "--props=" + json.dumps({"genre": genre}), "--muted", "--log=error"]
+           "--props=" + json.dumps({"genre": genre}), "--muted", "--log=error",
+           "--scale=1.5", "--crf=8", "--jpeg-quality=100"]  # 중간본: 거의 무손실
     if os.environ.get("REMOTION_BROWSER"):
         cmd.append("--browser-executable=" + os.environ["REMOTION_BROWSER"])
     run(cmd, cwd=VIDEO)
 
     print("\n[3/3] 소리와 영상 합치는 중…")
     ffmpeg = ["ffmpeg"] if shutil.which("ffmpeg") else ["npx", "remotion", "ffmpeg"]
+    # 업로드용 최종 인코딩: H.264 High, 12Mbps, 표준 색 형식(yuv420p, BT.709), AAC 320kbps
     run(ffmpeg + ["-y", "-v", "error", "-i", silent, "-i", render_dir / "audio.wav",
-                  "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "320k",
+                  "-map", "0:v", "-map", "1:a",
+                  "-vf", "scale=out_range=tv:out_color_matrix=bt709,format=yuv420p",
+                  "-c:v", "libx264", "-preset", "slow", "-profile:v", "high",
+                  "-b:v", "12M", "-maxrate", "15M", "-bufsize", "24M", "-r", "30", "-g", "60",
+                  "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                  "-c:a", "aac", "-b:a", "320k", "-ar", "48000",
                   "-movflags", "+faststart", final], cwd=VIDEO)
     silent.unlink(missing_ok=True)
 
